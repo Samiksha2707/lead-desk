@@ -80,3 +80,24 @@ test('digest window uses IST boundaries regardless of server timezone', () => {
     }
   }
 });
+test('stats counts leads created today from the database', async () => {
+  const now = new Date('2026-12-22T03:30:00.000Z');
+  const t = await startTestServer({ clock: () => now });
+
+  t.db.prepare(`
+    INSERT INTO leads (name, email, message, created_at)
+    VALUES (?, ?, ?, ?)
+  `).run(
+    'Today Lead',
+    'today@test.com',
+    'Test enquiry',
+    '2026-12-22T02:00:00.000Z'
+  );
+
+  const res = await t.request('/api/stats');
+
+  assert.equal(res.status, 200);
+  assert.equal(res.body.leadsToday, 1);
+
+  await t.close();
+});
