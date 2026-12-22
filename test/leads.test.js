@@ -25,7 +25,12 @@ test('enquiry form creates a lead and sends a thank-you email', async () => {
   const t = await startTestServer();
   const res = await t.request('/api/leads', {
     method: 'POST',
-    body: { name: 'Test Person', email: 'test@mail.example', message: 'Hello' },
+   body: {
+  name: 'A',
+  email: 'a@mail.example',
+  message: 'Hi',
+  submission_id: 'admin-submission-001',
+},
   });
   assert.equal(res.status, 201);
   assert.equal(t.db.prepare('SELECT COUNT(*) AS n FROM leads').get().n, 1);
@@ -39,11 +44,45 @@ test('enquiry form rejects a missing email', async () => {
   assert.equal(res.status, 400);
   await t.close();
 });
+test('duplicate enquiry submissions create only one lead and one thank-you email', async () => {
+  const t = await startTestServer();
+
+  const submission = {
+    name: 'Test Person',
+    email: 'test@mail.example',
+    message: 'Hello',
+    submission_id: 'test-submission-123',
+  };
+
+  const first = await t.request('/api/leads', {
+    method: 'POST',
+    body: submission,
+  });
+
+  const second = await t.request('/api/leads', {
+    method: 'POST',
+    body: submission,
+  });
+
+  assert.equal(first.status, 201);
+  assert.equal(second.status, 200);
+  assert.equal(second.body.id, first.body.id);
+
+  assert.equal(t.db.prepare('SELECT COUNT(*) AS n FROM leads').get().n, 1);
+  assert.equal(t.db.prepare('SELECT COUNT(*) AS n FROM outbox').get().n, 1);
+
+  await t.close();
+});
 
 test('admin can list leads', async () => {
   const t = await startTestServer();
   addUser(t.db, { id: 1, role: 'admin', team: 'sales' });
-  await t.request('/api/leads', { method: 'POST', body: { name: 'A', email: 'a@mail.example', message: 'Hi' } });
+  await t.request('/api/leads', { method: 'POST', body: {
+  name: 'A',
+  email: 'a@mail.example',
+  message: 'Hi',
+  submission_id: 'admin-submission-001',
+}, });
   const res = await t.request('/api/leads', { userId: 1 });
   assert.equal(res.status, 200);
   assert.equal(res.body.length, 1);

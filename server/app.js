@@ -30,30 +30,58 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
 
   // Public enquiry form.
   app.post('/api/leads', async (req, res) => {
-    const { name, email, phone, message, team, submission_id } = req.body ?? {};
-    if (!name?.trim() || !email?.includes('@') || !message?.trim()) {
-      return res.status(400).json({ error: 'Name, a valid email and a message are required' });
-    }
-    const leadTeam = TEAMS.includes(team) ? team : 'sales';
+  const { name, email, phone, message, team, submission_id } = req.body ?? {};
 
-    await mailer.send({
-      to: email,
-      subject: 'Thanks for your enquiry',
-      body: `Hi ${name.trim()}, thanks for getting in touch. Our ${leadTeam} team will reply shortly.`,
+  if (!name?.trim() || !email?.includes('@') || !message?.trim()) {
+    return res.status(400).json({
+      error: 'Name, a valid email and a message are required',
     });
+  }
 
-    const result = db
-      .prepare('INSERT INTO leads (name, email, phone, message, team, submission_id) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(name.trim(), email.trim(), phone ?? null, message.trim(), leadTeam, submission_id ?? null);
+  if (typeof submission_id !== 'string' || !submission_id.trim()) {
+    return res.status(400).json({
+      error: 'A valid submission ID is required',
+    });
+  }
 
-    // if (clock().toDateString() !== counterDay) {
-    //   counterDay = clock().toDateString();
-    //   leadsToday = 0;
-    // }
-    // leadsToday += 1;
+  const leadTeam = TEAMS.includes(team) ? team : 'sales';
 
-    res.status(201).json({ id: Number(result.lastInsertRowid) });
+  const result = db.prepare(`
+    INSERT INTO leads (name, email, phone, message, team, submission_id)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(submission_id) WHERE submission_id IS NOT NULL
+    DO NOTHING
+  `).run(
+    name.trim(),
+    email.trim(),
+    phone ?? null,
+    message.trim(),
+    leadTeam,
+    submission_id.trim()
+  );
+
+  // A duplicate request returns the existing lead without sending another email.
+  if (result.changes === 0) {
+    const existingLead = db.prepare(
+      'SELECT id FROM leads WHERE submission_id = ?'
+    ).get(submission_id.trim());
+
+    return res.status(200).json({
+      id: existingLead.id,
+      duplicate: true,
+    });
+  }
+
+  await mailer.send({
+    to: email.trim(),
+    subject: 'Thanks for your enquiry',
+    body: `Hi ${name.trim()}, thanks for getting in touch. Our ${leadTeam} team will reply shortly.`,
   });
+
+  res.status(201).json({
+    id: Number(result.lastInsertRowid),
+  });
+});
 
   app.get('/api/stats', (req, res) => {
   const now = clock();

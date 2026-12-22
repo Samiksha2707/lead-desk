@@ -36,7 +36,9 @@ export default function EnquiryForm() {
           <option value="accounts">Billing question</option>
         </select>
         <textarea placeholder="How can we help?" value={form.message} onChange={update('message')} />
-        <button type="submit">Send</button>
+        <button type="submit" disabled={status === 'Sending...'}>
+  {status === 'Sending...' ? 'Sending...' : 'Send'}
+</button>
       </form>
       {status && <p>{status}</p>}
     </section>
