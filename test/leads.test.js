@@ -1,7 +1,17 @@
-import { digestWindow } from '../server/lib/digest.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { startTestServer, addUser } from './helpers.js';
+import { digestWindow } from '../server/lib/digest.js';
+import {
+  readFileSync,
+  mkdtempSync,
+  writeFileSync,
+  rmSync
+} from 'node:fs';
+
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { openDb, migrate } from '../server/db.js';
 
 test('health check responds', async () => {
   const t = await startTestServer();
@@ -124,4 +134,60 @@ test('lead list includes owner name and notes count', async () => {
   assert.equal(res.body[0].notes_count, 1);
 
   await t.close();
+});
+test('migration 004 backfills content for existing notes', () => {
+  const migrationDir = mkdtempSync(join(tmpdir(), 'lead-desk-test-'));
+  const db = openDb(':memory:');
+
+  try {
+    // Re-create a database that has only migrations 001–003.
+    for (const file of [
+      '001_init.sql',
+      '002_notes.sql',
+      '003_notes_content.sql',
+    ]) {
+      writeFileSync(
+        join(migrationDir, file),
+        readFileSync(new URL(`../server/migrations/${file}`, import.meta.url))
+      );
+    }
+
+    migrate(db, migrationDir);
+
+    db.prepare(`
+      INSERT INTO users (id, name, email, role, team)
+      VALUES (1, 'Test User', 'test@example.com', 'admin', 'sales')
+    `).run();
+
+    const lead = db.prepare(`
+      INSERT INTO leads (name, email, message)
+      VALUES ('Test Lead', 'lead@test.com', 'Hello')
+    `).run();
+
+    db.prepare(`
+      INSERT INTO notes (lead_id, author_id, body, content)
+      VALUES (?, 1, 'Legacy note', NULL)
+    `).run(Number(lead.lastInsertRowid));
+
+    // Apply the actual migration 004.
+    writeFileSync(
+      join(migrationDir, '004_backfill_notes_content.sql'),
+      readFileSync(
+        new URL('../server/migrations/004_backfill_notes_content.sql', import.meta.url)
+      )
+    );
+
+    const ran = migrate(db, migrationDir);
+
+    assert.deepEqual(ran, ['004_backfill_notes_content.sql']);
+
+    const note = db.prepare(
+      'SELECT content FROM notes WHERE lead_id = ?'
+    ).get(Number(lead.lastInsertRowid));
+
+    assert.equal(note.content, 'Legacy note');
+  } finally {
+    db.close();
+    rmSync(migrationDir, { recursive: true, force: true });
+  }
 });
